@@ -1,0 +1,73 @@
+steps:
+  - name: 'gcr.io/cloud-builders/git'
+    id: 'get-commit-sha'
+    entrypoint: 'bash'
+    args:
+      - -c
+      - |
+        git rev-parse --short HEAD > /workspace/commit-sha.txt
+        echo "COMMIT_SHA=$(cat /workspace/commit-sha.txt)"
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build'
+    entrypoint: 'bash'
+    args:
+      - -c
+      - |
+        COMMIT_SHA=$(cat /workspace/commit-sha.txt)
+        docker build \
+          -t "${_ARTIFACT_REGISTRY_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REGISTRY_REPO}/${_SERVICE_NAME}:${COMMIT_SHA}" \
+          -t "${_ARTIFACT_REGISTRY_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REGISTRY_REPO}/${_SERVICE_NAME}:latest" \
+          -f 'Dockerfile' .
+    waitFor: ['get-commit-sha']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push'
+    entrypoint: 'bash'
+    args:
+      - -c
+      - |
+        COMMIT_SHA=$(cat /workspace/commit-sha.txt)
+        docker push "${_ARTIFACT_REGISTRY_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REGISTRY_REPO}/${_SERVICE_NAME}:${COMMIT_SHA}"
+        docker push "${_ARTIFACT_REGISTRY_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REGISTRY_REPO}/${_SERVICE_NAME}:latest"
+    waitFor: ['build']
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: 'deploy'
+    entrypoint: 'bash'
+    args:
+      - -c
+      - |
+        COMMIT_SHA=$(cat /workspace/commit-sha.txt)
+        echo "Deploying ${_SERVICE_NAME} with tag ${COMMIT_SHA}"
+        gcloud run deploy ${_SERVICE_NAME} \
+          --image "${_ARTIFACT_REGISTRY_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REGISTRY_REPO}/${_SERVICE_NAME}:${COMMIT_SHA}" \
+          --region ${_REGION} \
+          --platform managed \
+          --service-account "${_SERVICE_ACCOUNT_EMAIL}" \
+          --network "${_VPC_NETWORK}" \
+          --subnet "${_VPC_SUBNET}" \
+          --vpc-egress all-traffic \
+          --port 5000 \
+          --allow-unauthenticated \
+          --ingress internal-and-cloud-load-balancing \
+          --min-instances=1 \
+          --max-instances=1
+    waitFor: ['push']
+
+images:
+  - '${_ARTIFACT_REGISTRY_LOCATION}-docker.pkg.dev/$PROJECT_ID/${_ARTIFACT_REGISTRY_REPO}/${_SERVICE_NAME}'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamicSubstitutions: true
+
+substitutions:
+  _VPC_NETWORK: ''
+  _VPC_SUBNET: ''
+  _SERVICE_NAME: 'vpc-probe'
+  _REGION: ''
+  _ARTIFACT_REGISTRY_LOCATION: ''
+  _ARTIFACT_REGISTRY_REPO: ''
+  _SERVICE_ACCOUNT_EMAIL: ''
+
