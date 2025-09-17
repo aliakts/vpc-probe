@@ -5,7 +5,7 @@ A small Cloud Run service for testing HTTP and TCP connectivity.
 Run locally:
 
 ```bash
-npm ci
+npm install
 npm start
 ```
 
